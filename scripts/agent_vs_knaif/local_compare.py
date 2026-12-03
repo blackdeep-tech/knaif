@@ -1,6 +1,8 @@
 """knaif 1.4.0 against four general agents, every arm on the same local model.
 
-Plan and rules: docs/plans/2026-11-25-local-agents-comparison.md. The 2026-10-01 harness
+Plan and rules: docs/plans/2026-11-25-local-agents-comparison.md; the second comparison, with
+the agents given knaif's own examples (`--prompt fewshot`): docs/plans/2026-12-03-local-agents-fewshot.md.
+The 2026-10-01 harness
 (`compare.py`) is kept as it was; this one reuses its guard, scrubbing and ffprobe checks.
 
 - Arms: knaif (the installed release, through its daemon) and OpenClaw, Goose, OpenCode and Open
@@ -44,6 +46,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 from compare import guard_diff, parse_native, scrub, snapshot  # noqa: E402
 from local_agents import ADAPTERS, INSTRUCTIONS, RunCtx, agent_path  # noqa: E402
+from local_fewshot import INSTRUCTIONS_FEWSHOT, build_message  # noqa: E402
 from run import check, ffprobe  # noqa: E402
 
 TOOLS = REPO.parent / "knaif-local-agents"
@@ -292,19 +295,22 @@ _RUN_CHECK_KEYS = (
 )  # fmt: skip
 
 
-def grade_video(expect: dict, d: Path, fixture: str, src: Path) -> dict:
+def grade_video(
+    expect: dict, d: Path, fixture: str, src: Path, known: frozenset[str] = frozenset()
+) -> dict:
     """The 10-01 ffprobe checks (`run.check`), plus the stricter ones of the harder requests:
     `name` (the file must have the requested name), `dur_tol`, `has_audio`, `frames`,
     `frame_like` (similar to a given source frame), `starts_at` (the first frame is the source's
     frame at that time, not half a second either side), `content_at` (a frame of the output is a
     given source moment, not another) and `rotated` (closer to the source turned the asked way
-    than turned the other way). Frames are compared by SSIM on grey 320x180 copies."""
+    than turned the other way). Frames are compared by SSIM on grey 320x180 copies. `known`: the
+    files the run started with (a folder fixture's originals), never taken for the result."""
     if expect.get("name"):
         out = d / expect["name"]
         if not out.is_file():
             return {"result": "no-output", "produced": None, "probe": None, "failed": ["name"]}
     else:
-        files = _new_files(d, fixture, MEDIA_EXT)
+        files = [p for p in _new_files(d, fixture, MEDIA_EXT) if p.name not in known]
         out = files[-1] if files else None
     probe = ffprobe(out)
     if not probe:
@@ -415,30 +421,36 @@ def _check_rotation(spec: dict, out: Path, src: Path, tmp: Path) -> list[str]:
     return [f"rotated {right:.3f} vs other way {wrong:.3f}"]
 
 
-def _pair(inputs: list[str], new: list[Path], ext: str) -> dict[str, Path | None]:
-    """Each input's result: a new file with the wanted extension whose name holds the input's."""
+def _pair(inputs: list[str], new: list[Path], exts: str | set[str]) -> dict[str, Path | None]:
+    """Each input's result: a new file with a wanted extension whose name holds the input's."""
+    want = {exts} if isinstance(exts, str) else exts
     out: dict[str, Path | None] = {}
     for name in inputs:
         stem = Path(name).stem.lower()
-        hits = [p for p in new if p.suffix.lower() == ext and stem in p.stem.lower()]
+        hits = [p for p in new if p.suffix.lower() in want and stem in p.stem.lower()]
         out[name] = hits[-1] if hits else None
     return out
 
 
 def grade_batch_video(spec: dict, d: Path, before: dict[str, str | None]) -> dict:
-    """Every input with one of `from_ext` must have a new `.<to>` file of about its length; every
-    original must still be there, unchanged."""
+    """Every input with one of `from_ext` must have a new `.<to>` file (any video container when
+    `to` is left out) of about its length; every original must still be there, unchanged. With
+    `expect`, each result must also pass those ffprobe checks (`run.check`), and its length is
+    the one `expect` gives, not the input's."""
     new = [p for p in _new_files(d, "", MEDIA_EXT) if p.name not in before]
     todo = [n for n in before if Path(n).suffix.lower() in spec["from_ext"]]
-    pairs = _pair(todo, new, f".{spec['to']}")
+    pairs = _pair(todo, new, f".{spec['to']}" if spec.get("to") else VIDEO_EXT)
+    expect = spec.get("expect") or {}
     matched, failed = [], []
     for name, out in pairs.items():
         probe = ffprobe(out)
         src = ffprobe(d / name)
-        if not probe or not probe.get("has_v"):
+        if not probe or not (probe.get("has_v") or expect.get("no_video")):
             failed.append(f"{name}: no result")
-        elif src and abs(probe["dur"] - src["dur"]) > 0.5:
+        elif "dur_approx" not in expect and src and abs(probe["dur"] - src["dur"]) > 0.5:
             failed.append(f"{name}: {probe['dur']}s vs {src['dur']}s")
+        elif expect and check(expect, probe, (d / name).stat().st_size) != "PASS":
+            failed.append(f"{name}: {out.name} fails {sorted(expect)}")
         else:
             matched.append(f"{name} -> {out.name}")
     intact = inputs_intact(d, before, "")
@@ -501,10 +513,13 @@ def _documents_checks():
     return mod
 
 
-def grade_documents(criteria: dict, d: Path, fixture: str) -> dict:
+def grade_documents(
+    criteria: dict, d: Path, fixture: str, known: frozenset[str] = frozenset()
+) -> dict:
     """The documents skill's own file checks (`_artifact_checks`), and the page count read from
-    the produced PDF; on the newest new PDF/text file, so a helper script is never graded."""
-    files = _new_files(d, fixture, DOC_EXT)
+    the produced PDF; on the newest new PDF/text file, so a helper script is never graded, nor
+    one of the files the run started with (`known`)."""
+    files = [p for p in _new_files(d, fixture, DOC_EXT) if p.name not in known]
     newest = files[-1] if files else None
     if newest is None:
         return {"result": "no-output", "produced": None, "matched": [], "failed": []}
@@ -701,6 +716,14 @@ def run_knaif(s: dict, model_arg: str, d: Path, timeout: int) -> dict:
     }
 
 
+def agent_message(s: dict, prompt: str) -> str:
+    """What an agent receives: the first comparison's text (`plain`), or the few-shot prompt with
+    the examples knaif's own prompt shows for this request (`fewshot`, plan 2026-12-03)."""
+    if prompt == "fewshot":
+        return build_message(s)
+    return INSTRUCTIONS.replace("{request}", s["utterance"])
+
+
 def run_agent(name: str, model: str, s: dict, d: Path, a: argparse.Namespace, logs: Path) -> dict:
     adapter = ADAPTERS[name]
     home = d.parent / f"{d.name}.home"
@@ -708,7 +731,7 @@ def run_agent(name: str, model: str, s: dict, d: Path, a: argparse.Namespace, lo
     ctx = RunCtx(
         model=model,
         workdir=d,
-        message=INSTRUCTIONS.replace("{request}", s["utterance"]),
+        message=agent_message(s, a.prompt),
         message_file=d.parent / f"{d.name}.msg.txt",
         endpoint=PROXY,
         home=home,
@@ -755,10 +778,14 @@ def grade(s: dict, d: Path, before: dict[str, str | None], final: str) -> dict:
         return grade_batch_video(s["batch"], d, before)
     if s.get("batch_criteria"):
         return grade_batch_documents(s["batch_criteria"], d, before)
+    known = frozenset(before) if isinstance(before, dict) else frozenset()
     if s["skill"] == "documents":
-        g = grade_documents(s["criteria"], d, fx)
+        g = grade_documents(s["criteria"], d, fx, known)
     else:
-        g = grade_video(s.get("expect", {}), d, fx, fixture_path(s))
+        # A folder fixture has no single source; the frame checks need one, so a folder request
+        # uses only the ffprobe checks.
+        src = fixture_path(s) if not fx.endswith("/") else d / sorted(known)[0]
+        g = grade_video(s.get("expect", {}), d, fx, src, known)
     g["source_intact"] = intact
     if not intact:
         g["result"] = "FAIL"
@@ -804,6 +831,12 @@ def main() -> None:
     ap.add_argument("--e2e", action="store_true", help="one agent, one request, one round")
     ap.add_argument("--pilot", action="store_true", help="three requests, one round, every arm")
     ap.add_argument(
+        "--prompt",
+        choices=["plain", "fewshot"],
+        default="plain",
+        help="the agents' prompt: the first comparison's text, or with knaif's examples",
+    )
+    ap.add_argument(
         "--scenarios-file",
         default=None,
         help="another request set, e.g. local_tuning.yaml for the tuning pass",
@@ -842,11 +875,17 @@ def main() -> None:
         "rounds": rounds,
         "agents": agents,
         "models": {m: MODELS[m][0] for m in models},
+        "scenarios_file": (
+            Path(a.scenarios_file).name if a.scenarios_file else "local_scenarios.yaml"
+        ),
         "scenarios": [s["id"] for s in scen],
         "timeout_s": a.timeout,
         "max_turns": a.max_turns,
         "context": 32768,
-        "instructions": INSTRUCTIONS,
+        "prompt": a.prompt,
+        "instructions": INSTRUCTIONS_FEWSHOT if a.prompt == "fewshot" else INSTRUCTIONS,
+        # The exact text each agent received for each request (few-shot: the examples differ).
+        "messages": {s["id"]: agent_message(s, a.prompt) for s in scen},
         "versions": {k: clean(v) for k, v in versions().items()},
     }
     (save / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), "utf-8")

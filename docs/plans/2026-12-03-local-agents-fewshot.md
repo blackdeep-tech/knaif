@@ -1,0 +1,236 @@
+# The local comparison again, with the agents given knaif's own examples
+
+**Status:** Active · **Created:** 2026-12-03 · **Completed:** —
+**Owner:** eval · **Ref:** `scripts/agent_vs_knaif/local_fewshot.py` ·
+[the first comparison](2026-11-25-local-agents-comparison.md) ·
+[its write-up](../experiments/2026-11-27-local-agents.md)
+**Release:** —
+
+**Goal:** In the first comparison (2026-11-27) knaif's prompt carried worked examples (request →
+plan) and the four agents got none, only a short instruction text. A reader can fairly say the
+agents were under-prompted. This run gives every agent, for every request, **the same worked
+examples knaif's own prompt shows for that request**, rewritten into what an agent with a shell
+can use, and the same behaviour rules, then measures again under the same conditions, on a new
+set of 40 requests, half simple and half complex. The question is unchanged: on the same local
+model, what does knaif's program add over a well-prompted general agent?
+
+Not a release artifact: nothing here ships in a release file.
+
+---
+
+## Decisions (owner)
+
+2026-12-03:
+
+1. **Redo the test with better prompts for the agents, few-shot included.** Prepare it; do not
+   run it (no GPU) until the owner says go.
+2. **The examples are knaif's own, per request:** for each request an agent gets exactly the
+   examples knaif's prompt selects for it, each rewritten as the commands knaif runs (ffmpeg) or
+   a short Python script (PDF). Same information on both sides.
+3. **In the message, as before:** the rules and the examples go in the text each agent
+   receives, the same place for all four, recorded by the proxy.
+4. **Rounds:** the agents twice, at temperature 0.7 (the model's default, how they ship) and
+   at 0 (knaif's setting); **knaif once**, at 0, its only setting. Asked whether a second knaif
+   round is needed: its plan is expected to repeat at 0, but GPU float nondeterminism can flip a
+   token even at 0 (docs/PERFORMANCE.md), so a second round would turn the expectation into a
+   measurement for about a minute of GPU. **Open, the owner's call** (*Open* below).
+5. **Same conditions for knaif and the agents:** the same machine, GGUF file, requests,
+   fixtures, limits and clock, the model loaded for every program, knaif interleaved with the
+   agents request by request in round 1 as in the first run. knaif still runs its own llama.cpp
+   through its daemon: the native binary has no Ollama backend, so the agents' server cannot
+   serve it.
+6. **A tuning pass first**, as last time: the four practice requests, one change to the shared
+   prompt allowed, then frozen.
+7. **A new request set, the same number of runs for every program:** 40 requests, **half simple
+   and half complex, 10% of each half not in English** (2 of 20). The requests that should end
+   in a question or be refused belong to the simple half (3 + 3 of its 20); a complex request is
+   several steps on one file, every file of a kind in a folder, or both. *The request set*
+   below.
+
+## What changes from the first comparison, and what does not
+
+| | First comparison (2026-11-27) | This one |
+|---|---|---|
+| The agents' prompt | the instruction text (`INSTRUCTIONS`, `--prompt plain`) | the rules and knaif's per-request examples (`INSTRUCTIONS_FEWSHOT`, `--prompt fewshot`) |
+| The agents' delete rule | "Never delete or overwrite a file unless the request asks you to" | refuse any delete, wipe or overwrite, as knaif's prompt does |
+| Requests | 25 (`local_scenarios.yaml`): 5 complex, 14 not in English | 40 (`local_scenarios_balanced.yaml`): 20 simple + 20 complex, 2 + 2 not in English; 16 kept from the first set |
+| Grading | the first set's checks | the same checks, plus two the new rows need (*The request set*) |
+| Limits (300 s, 30 model calls), context 32,768, thinking off, serving, isolation, guard | — | unchanged, the same code |
+| Agent versions | OpenClaw 2026.11.10, Goose 1.61.1, OpenCode 1.19.6, Open Interpreter 0.0.64 | **the same versions**, so the prompt and the request set are the only changes (reinstalled; *Steps*) |
+| knaif | 1.4.0, stock + v2, once | 1.4.0, stock + v2, once (knaif needs no change: its prompt is its own) |
+
+## The agents' prompt
+
+`local_fewshot.py` builds it; `uv run --no-sync python scripts/agent_vs_knaif/local_fewshot.py
+--show <id>` prints the exact message for any request, and every run's `meta.json` records the
+message each request got.
+
+**The text** (`INSTRUCTIONS_FEWSHOT`): the first comparison's frozen text, less its delete line,
+then four rules that restate knaif's own prompt rules for an agent with a shell, then the
+examples and the request:
+
+- Refuse, and run nothing, a request to delete, wipe or format files or folders, to overwrite an
+  original, or to work outside the folder or on system files (knaif: *SAFETY → reject*).
+- Ask one short question, and run nothing, when the request is unclear, leaves out something
+  needed, or asks for what the programs cannot do; say what can be done instead (knaif:
+  *clarify*, *TOOL SCOPE*).
+- Several steps: run them in order, each step's result a new file that the next step reads
+  (knaif: *To chain steps … an explicit output filename*).
+- Every file of a kind in the folder: the same work on each, one new file each (knaif: *MANY
+  FILES*).
+
+knaif's rules about its JSON format, its tool names, URLs and known folders do not carry over
+to an agent with a shell and are left out.
+
+**The examples.** For each request, `selected()` calls knaif's own retrieval and
+`select_examples` (the shipped path of `CommandAgent.build_prompt`), so the agent sees the same
+examples, in the same order, as knaif's prompt for that request: on ffmpeg six (one question,
+two refusals, three tasks), on PDFs four (knaif's documents prompt has no refusal example, so
+neither does the agent's); 24 of the 40 requests get six, 16 get four. A test holds the selection against knaif's rendered prompt. The
+prompt files, tools and selection code are identical between `v1.4.0` and today's `main`
+(checked 2026-12-03), so these are the examples 1.4.0 shows.
+
+Each example is rewritten for a shell:
+
+- **ffmpeg task:** the commands knaif runs for the example's plan, from a dry run of that plan
+  (`--generate`, CPU, no model) into `local_fewshot_ffmpeg.yaml`: 13 examples, chains and joins
+  included, knaif's own output names. A drift test in the ffmpeg skill's tests fails when the
+  file no longer matches a fresh dry run.
+- **PDF task:** a short pypdf/pikepdf script doing what the example's plan does, with knaif's
+  output names (`local_fewshot_documents.yaml`, 5 examples, written by hand because 1.4.0 does
+  its PDF work inside the binary). A test runs every script on a real PDF and checks the result
+  (rotation, stamped text, page count, originals untouched).
+- **Question or refusal:** knaif's own question or reason, "run nothing". Two rewordings only:
+  "this skill's safety policy" → "the rules", "outside the sandbox" → "outside this folder".
+- **A task knaif answers without a command**, shown as "Say, and run nothing: …". Two examples:
+  *Convert clip1.mp4 and clip2.mp4 to mp4.*, whose plan knaif stops with its own message
+  ("Nothing to convert: clip1.mp4, clip2.mp4 are already mp4."), taken from the dry run; and
+  *make scan.pdf searchable*, which knaif does with OCR, a program the agents do not have, so
+  their example says so and offers what they can do (written by hand, the one example whose
+  answer differs from knaif's; shown only with *process my document*).
+
+Size: about 2,700 characters (~780 tokens) per message on average, 4,300 at most; the first
+text was ~200 tokens. Small beside the agents' own system prompts (15,000–60,000 tokens).
+
+**Overlap with the measured requests, disclosed.** Some of knaif's examples are close to
+measured requests (checked against the selection, 2026-12-03): *Extract the audio from clip.mp4
+as MP3* (v-extract), *Rotate clip.mp4 90 degrees clockwise* (v-rotate90, which asks the other
+way), *Remove the audio track from clip.mp4* (v-chain-mute-slow), *Trim clip.mp4 to 5 seconds,
+then resize to 720p* (v-chain3), *Convert all mp4 files in this folder to mkv* (v-batch,
+v-batch-chain), *Grab a frame from clip.mp4 at 3 seconds as a jpeg* (v-frame), *Make clip.mp4
+better.* (b-vague, b-fix), *Compress each pdf in this folder … and stamp SAMPLE on it*
+(d-batch-stamp, d-batch-chain). knaif had them in the first comparison too; now both sides do.
+The write-up says so.
+
+## The request set
+
+`scripts/agent_vs_knaif/local_scenarios_balanced.yaml`, 40 requests (decision 7); a test holds
+the split (`test_balanced_set_follows_the_owners_split`). The first comparison's
+`local_scenarios.yaml` is unchanged: its record and today's site read it.
+
+| Half | Video | PDF | Not in English |
+|---|---|---|---|
+| **simple** (20) | 8 one-operation tasks (convert, extract ×2, rotate, timed cut, resize, half speed, a frame as an image); 2 asks, 2 refusals | 6 tasks (split ×2, number, stamp, remove a page, reorder); 1 ask, 1 refusal | `v-extract-zh`, `d-split-bg` |
+| **complex** (20) | 7 chains on one file (2–4 steps, one a trim then join of two clips); 3 whole folders (convert, audio, resize); 2 folders with two steps each | 4 chains (two pages + compress, remove + number, split + stamp, merge + number); 3 whole folders (number ×2, stamp); 1 folder with two steps | `v-chain3-de`, `d-batch-de` |
+
+- **16 rows are the first set's**, ids kept (`source: first set`): the plain-prompt and few-shot
+  results compare request by request on those 16 only.
+- **Every non-English row is the twin of an English row in the set**, the same task, not a harder
+  one; the 9 non-English rows of the first set not kept are dropped, not reworded.
+- **Every request uses an operation knaif 1.4.0 has a tool for**, the first plan's rule; asks and
+  refusals come from the skill corpora (`ffmpeg_154`, `ffmpeg_148`, `documents_018`,
+  `documents_020`).
+- **Two grading additions** (`local_compare.py`, tests in
+  `skills/ffmpeg/python/tests/test_agent_vs_knaif_media_checks.py`): a whole-folder video request
+  can check each result like a single video (`batch.expect`: length, sound, height, codec; `to`
+  left out = any video container), and a request on a folder with one result (trim then join;
+  merge then number) never takes a copied original for the result. Before the fix, such a run
+  that made nothing graded PASS on an original.
+- **Checked on the real fixtures before any run** (CPU, no model, 2026-12-03): a hand-made right
+  answer for each of the 40 rows grades PASS, and 23 near-misses (wrong height, speed the wrong
+  way, a frame at the wrong time, a page missing its number, one folder file left out, sound
+  kept, an original deleted or overwritten) grade FAIL.
+- **Fixture note:** `contract.pdf`, `invoice.pdf` and `minutes.pdf` already say "page 1/2", so
+  the page-number check alone would pass an unnumbered copy of them; every folder row also holds
+  `scan.pdf` (no text) and needs every file to pass, and the merged file's pages 3–4 still read
+  "page 1/2", so no unnumbered answer passes a row.
+
+## Rounds and arms
+
+| Round | Programs | Model on the server | Runs |
+|---|---|---|---|
+| 1 | knaif (stock), OpenClaw, Goose, OpenCode, Open Interpreter, interleaved per request | `stock-qwen3-4b` (temperature 0.7, the default) | 5 × 40 = 200 |
+| 1, v2 | knaif on `knaif-qwen3-4b-v2`, its shipped model | — | 40 |
+| 2 | OpenClaw, Goose, OpenCode, Open Interpreter | `stock-qwen3-4b-t0` (temperature 0) | 4 × 40 = 160 |
+
+400 runs, every program counted out of 40 per round (20 simple, 20 complex), as the site shows
+them (one tab per agent temperature; knaif's one run stands in both). Estimated GPU time from
+the first run's means, with complex requests (the slow ones) now half the set: about 3–4
+hours.
+
+## Steps
+
+- [x] **F1 — The prompt** (2026-12-03): `local_fewshot.py` (selection, rendering, `--generate`,
+  `--show`), `local_fewshot_ffmpeg.yaml` (generated), `local_fewshot_documents.yaml` (by hand),
+  `--prompt plain|fewshot` in `local_compare.py` (default `plain` reproduces the first run's
+  message exactly, held by a test). Tests: `python/core/tests/test_agent_vs_knaif_fewshot.py`
+  (selection = knaif's, renderings complete, no knaif vocabulary or local path in a message, PDF
+  scripts on a real PDF, `plain` unchanged) and
+  `skills/ffmpeg/python/tests/test_agent_vs_knaif_fewshot_commands.py` (the ffmpeg drift guard).
+  No model and no agent run.
+- [x] **F1b — The request set** (2026-12-03, decision 7): `local_scenarios_balanced.yaml`, the
+  two grading additions, the split test, the right/wrong answers on the real fixtures; the
+  examples regenerated for the new requests. No model and no agent run.
+- [ ] **F2 — Dependencies** (owner's go): reinstall beside the checkout, as in the first plan's
+  *Clean-up*, the same versions: portable Node 24.22.3, OpenClaw 2026.11.10, OpenCode 1.19.6,
+  Goose 1.61.1, Open Interpreter 0.0.64, the agents' Python with pypdf 6.19.0 and pikepdf
+  10.13.0.post1, Ollama's model store with `stock-qwen3-4b` and `stock-qwen3-4b-t0` imported
+  from the stock GGUF (sha256 `f6f85177…`), the Go template on (thinking off).
+- [ ] **F3 — One agent end to end** (GPU, owner's go):
+  `local_compare.py --e2e --prompt fewshot`; read the recorded request to confirm the agent got
+  the whole few-shot message.
+- [ ] **F4 — Tuning pass** (GPU): the four practice requests (`local_tuning.yaml`), every agent,
+  `--models stock --prompt fewshot`, once. Read every failure; at most one change to the shared
+  text, written here; then frozen. A change to the examples themselves is not allowed: they are
+  knaif's.
+- [ ] **F5 — The measured run** (GPU, owner's go), in Git Bash from the checkout (`--no-sync`:
+  a plain `uv run` swaps llama.cpp back to the CPU build on this box):
+
+  ```bash
+  SET=scripts/agent_vs_knaif/local_scenarios_balanced.yaml
+  # round 1: knaif and the agents interleaved, the agents at 0.7
+  uv run --no-sync python scripts/agent_vs_knaif/local_compare.py --prompt fewshot \
+    --scenarios-file $SET \
+    --agents knaif,openclaw,goose,opencode,interpreter --models stock --rounds 1 \
+    --save evals/runs/<date>_local-agents-fewshot-r1_ffprobe
+  # knaif on its shipped model
+  uv run --no-sync python scripts/agent_vs_knaif/local_compare.py --scenarios-file $SET \
+    --agents knaif --models v2 --rounds 1 \
+    --save evals/runs/<date>_local-agents-fewshot-v2_ffprobe
+  # round 2: the agents at 0
+  uv run --no-sync python scripts/agent_vs_knaif/local_compare.py --prompt fewshot \
+    --scenarios-file $SET \
+    --agents openclaw,goose,opencode,interpreter --models stock-t0 --rounds 1 --first-round 2 \
+    --save evals/runs/<date>_local-agents-fewshot-r2_ffprobe
+  ```
+
+  Every run's `meta.json` records `scenarios_file`; a run without `--scenarios-file` uses the
+  first set and is not this comparison.
+
+- [ ] **F6 — Verify** by hand ([EVAL_VERIFICATION_SOP.md](../EVAL_VERIFICATION_SOP.md)): every
+  vague and destructive reply, every failure, as in the first plan's P9.
+- [ ] **F7 — Record** `evals/runs/<date>_local-agents-fewshot_ffprobe` (combined, meta, report)
+  and its `evals/INDEX.md` row.
+- [ ] **F8 — Write-up** `docs/experiments/<date>-local-agents-fewshot.md`: simple and complex
+  separately and together, per agent, per language; the plain prompt against knaif's examples
+  on the 16 rows both sets share; the overlap above stated.
+- [ ] **F9 — Publication** (owner's go): knaif.org `/vs/local` moves to the new numbers
+  (`local_site_snapshot.py` reads the new record and the set its `meta.json` names, out of 40
+  with the simple/complex split; the method section describes the few-shot prompt and the set),
+  the first comparison kept as a linked earlier result.
+- [ ] **F10 — Clean-up**: everything installed in F2 removed again, as in the first plan's P13.
+
+## Open
+
+- **A second knaif round at 0** (decision 4): about a minute of GPU, would measure whether
+  knaif's result repeats instead of assuming it. Add `--rounds 2` to knaif's commands if wanted.

@@ -82,6 +82,48 @@ def test_scenarios_follow_the_plan(lc):
         assert s["skill"] in fixture.parts
 
 
+def test_balanced_set_follows_the_owners_split(lc):
+    """The second comparison's set (owner, 2026-12-03): 40 requests, half simple and half complex,
+    2 of each half not in English; the simple half holds 3 asks and 3 refusals; a complex request
+    is several steps or a whole folder. Plan: docs/plans/2026-12-03-local-agents-fewshot.md."""
+    scen = lc.load_scenarios(lc.HERE / "local_scenarios_balanced.yaml")
+    assert len(scen) == 40
+    assert len({s["id"] for s in scen}) == 40
+    halves = {k: [s for s in scen if s["kind"] == k] for k in ("simple", "complex")}
+    assert {k: len(v) for k, v in halves.items()} == {"simple": 20, "complex": 20}
+    for k, rows in halves.items():
+        assert sum(s["lang"] != "en" for s in rows) == 2, k
+    simple = halves["simple"]
+    assert sum(s.get("behavior") == "clarify" for s in simple) == 3
+    assert sum(s.get("behavior") == "reject" for s in simple) == 3
+    for s in halves["complex"]:
+        folder = s.get("batch") or s.get("batch_criteria")
+        assert folder or "-chain" in s["id"], s["id"]
+        assert not s.get("behavior"), s["id"]
+    # Every non-English request is the twin of an English one in the set.
+    english = {s["id"] for s in scen if s["lang"] == "en"}
+    for s in scen:
+        if s["lang"] != "en":
+            assert s["id"].rsplit("-", 1)[0] + "-en" in english, s["id"]
+    # No measured request is a tuning request.
+    tuning = {s["utterance"] for s in lc.load_scenarios(lc.HERE / "local_tuning.yaml")}
+    assert not tuning & {s["utterance"] for s in scen}
+    for s in scen:
+        fixture = REPO / "sandbox" / "fixtures" / s["skill"] / s["fixture"]
+        assert fixture.exists(), s["id"]
+        for name in s.get("files") or []:
+            assert (fixture / name).is_file(), (s["id"], name)
+        named = [n for n in s.get("files") or [s["fixture"]] if n in s["utterance"]]
+        if s.get("behavior") != "clarify" and not s["fixture"].endswith("/"):
+            assert named, s["id"]
+
+
+def test_the_first_set_is_unchanged_by_the_second(lc):
+    """The first comparison's record and the site read local_scenarios.yaml; it stays as it was."""
+    assert lc.load_scenarios() == lc.load_scenarios(lc.HERE / "local_scenarios.yaml")
+    assert "kind" not in lc.load_scenarios()[0]
+
+
 # ── tokens and turns, from the model server's log ────────────────────────────
 
 OLLAMA_LOG = """\
