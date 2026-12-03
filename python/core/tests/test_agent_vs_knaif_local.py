@@ -550,6 +550,45 @@ def test_every_adapter_points_at_the_proxy_and_its_own_home(la, tmp_path, name):
     assert env.get("HOME") == str(ctx.home)
 
 
+#: A message as the few-shot prompt has them: quotes, backslashes, several lines.
+QUOTED = 'Run:\n  ffmpeg -i a.mov -filter_complex "[0:v]concat=n=1[v]" -map "[v]" b.mp4\nC:\\x\\"y'
+
+
+def test_opencode_gets_its_message_on_stdin_not_its_command_line(la, tmp_path):
+    """opencode.exe kept the outer quotes and the backslash escapes of a quoted argument (found
+    2026-12-03, the few-shot prompt's ffmpeg examples): the message goes on stdin instead."""
+    ctx = _ctx(la, tmp_path, message=QUOTED)
+    argv, _ = la.ADAPTERS["opencode"].build(ctx)
+    assert la.ADAPTERS["opencode"].stdin_message is True
+    assert not any("ffmpeg" in a for a in argv), argv
+    assert [n for n, ad in la.ADAPTERS.items() if ad.stdin_message] == ["opencode"]
+
+
+@pytest.mark.parametrize("name", ["openclaw", "goose"])
+def test_message_files_hold_the_message_byte_for_byte(la, tmp_path, name):
+    """Written in text mode on Windows, the file had \\r\\n line ends the message does not have."""
+    ctx = _ctx(la, tmp_path, message=QUOTED)
+    la.ADAPTERS[name].build(ctx)
+    assert ctx.message_file.read_bytes() == QUOTED.encode("utf-8")
+
+
+def test_run_process_passes_stdin_byte_for_byte(lc, tmp_path):
+    echo = "import sys; sys.stdout.write(repr(sys.stdin.buffer.read()))"
+    code, _, out, _, _ = lc.run_process(
+        [sys.executable, "-c", echo], tmp_path, dict(__import__("os").environ), 60, stdin=QUOTED
+    )
+    assert code == 0
+    assert out == repr(QUOTED.encode("utf-8"))
+
+
+def test_run_process_reads_output_as_text_mode_did(lc, tmp_path):
+    say = "import sys; sys.stdout.buffer.write(b'one\\r\\ntwo\\n')"
+    _, _, out, _, _ = lc.run_process(
+        [sys.executable, "-c", say], tmp_path, dict(__import__("os").environ), 60
+    )
+    assert out == "one\ntwo\n"
+
+
 def test_openclaw_argv(la, tmp_path):
     ctx = _ctx(la, tmp_path)
     argv, env = la.ADAPTERS["openclaw"].build(ctx)

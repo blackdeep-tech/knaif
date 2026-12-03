@@ -289,7 +289,8 @@ def _dims(p: Path) -> tuple[int, int] | None:
         return None
 
 
-MEDIA_EXT = VIDEO_EXT | {".gif", ".png", ".jpg", ".jpeg", ".webp"}
+STILL_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+MEDIA_EXT = VIDEO_EXT | {".gif"} | STILL_EXT
 _RUN_CHECK_KEYS = (
     "container", "smaller", "acodec", "no_video", "no_audio", "vcodec", "height_max", "dur_approx",
 )  # fmt: skip
@@ -364,7 +365,11 @@ def grade_video(
                 failed.append(f"starts_at {here:.3f} vs {early:.3f}/{late:.3f}")
         if "content_at" in expect:
             c = expect["content_at"]
-            got = _ff_frame(out, tmp / "c_out.png", t=c["out_t"])
+            # A still image is its one frame: seeking into a JPEG by time gives no frame at all.
+            still = out.suffix.lower() in STILL_EXT
+            got = _ff_frame(
+                out, tmp / "c_out.png", **({"index": 0} if still else {"t": c["out_t"]})
+            )
             yes = ssim(got, _ff_frame(src, tmp / "c_yes.png", t=c["src_t"]))
             no = ssim(got, _ff_frame(src, tmp / "c_no.png", t=c["not_src_t"]))
             if not yes > no:
@@ -593,29 +598,34 @@ def _kill_tree(pid: int) -> None:
             pass
 
 
+def _text(b: bytes | None) -> str:
+    """Output as text mode read it: UTF-8, any \\r\\n or \\r as \\n."""
+    s = (b or b"").decode("utf-8", "replace")
+    return s.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def run_process(
-    argv, cwd: Path, env: dict, timeout: int
+    argv, cwd: Path, env: dict, timeout: int, stdin: str | None = None
 ) -> tuple[int | None, float, str, str, bool]:
+    """Run `argv`; `stdin`, when given, is written byte for byte (UTF-8, no newline changes)."""
     t0 = time.perf_counter()
     p = subprocess.Popen(
         argv,
         cwd=cwd,
         env=env,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
     )
+    data = stdin.encode("utf-8") if stdin is not None else None
     timed_out = False
     try:
-        out, err = p.communicate(timeout=timeout)
+        out, err = p.communicate(input=data, timeout=timeout)
     except subprocess.TimeoutExpired:
         timed_out = True
         _kill_tree(p.pid)
         out, err = p.communicate()
-    return p.returncode, time.perf_counter() - t0, out or "", err or "", timed_out
+    return p.returncode, time.perf_counter() - t0, _text(out), _text(err), timed_out
 
 
 def _post(url: str, payload: dict, timeout: int = 600) -> dict:
@@ -746,7 +756,9 @@ def run_agent(name: str, model: str, s: dict, d: Path, a: argparse.Namespace, lo
     server_log = Path(a.server_log)
     start = server_log.stat().st_size
     with GpuPeak() as gpu:
-        code, wall, out, err, timed_out = run_process(argv, d, env, a.timeout + 30)
+        code, wall, out, err, timed_out = run_process(
+            argv, d, env, a.timeout + 30, stdin=ctx.message if adapter.stdin_message else None
+        )
     _post(f"{PROXY}/_proxy/log", {"path": None})
     with server_log.open("rb") as f:
         f.seek(start)

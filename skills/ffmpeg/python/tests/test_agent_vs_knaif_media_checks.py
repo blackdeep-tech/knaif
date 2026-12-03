@@ -250,3 +250,22 @@ def test_a_folder_fixture_with_one_result_never_grades_an_original(lc, tmp_path,
     g = lc.grade(s, d, inputs, "done")
     assert g["result"] == "PASS", g
     assert g["produced"] == "joined.mp4"
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("ext", ["jpg", "png"])
+def test_a_still_image_is_checked_on_its_one_frame(lc, tmp_path, src_clip, ext):
+    """`save the frame at N seconds as an image`: a JPEG made by knaif 1.4.0 scored 0 against
+    every source moment (found 2026-12-03), because the check seeked into the image by time."""
+    d = tmp_path / "run"
+    d.mkdir()
+    import shutil
+
+    shutil.copy(src_clip, d / "clip.mp4")
+    exp = {"content_at": {"out_t": 0, "src_t": 4.0, "not_src_t": 1.0}}
+    _ff("-i", str(d / "clip.mp4"), "-ss", "00:00:04", "-vframes", "1", str(d / f"frame.{ext}"))
+    g = lc.grade_video(exp, d, "clip.mp4", d / "clip.mp4")
+    assert g["result"] == "PASS", g
+    (d / f"frame.{ext}").unlink()
+    _ff("-i", str(d / "clip.mp4"), "-ss", "00:00:01", "-vframes", "1", str(d / f"frame.{ext}"))
+    assert lc.grade_video(exp, d, "clip.mp4", d / "clip.mp4")["result"] == "FAIL"
