@@ -134,43 +134,47 @@ def main() -> None:
         "opencode": ("OpenCode", "stock Qwen3-4B"),
         "interpreter": ("Open Interpreter", "stock Qwen3-4B"),
     }
-    ranking = []
-    arm_runs = dict(ARMS)
-    for key, runs in totals.items():
-        passed = sum(r["passed"] for r in runs)
-        n = 25 * len(runs)
-        # Mean wall clock over every run counted in the score (a mean, unlike the table's
-        # medians: an agent's long looping runs belong in its average).
-        walls = [by[(arm, rnd, s["id"])]["wall_s"] for arm, rnd in arm_runs[key] for s in scen]
-        avg = round(st.mean(walls), 1)
-        # Every arm runs on the same local GPU: no API bill. What a run costs is tokens (time and
-        # GPU memory), so the ranking shows $0 with the mean prompt tokens per run.
-        toks = st.mean(
-            by[(arm, rnd, s["id"])].get("prompt_tokens") or 0
-            for arm, rnd in arm_runs[key]
-            for s in scen
-        )
-        cost = (
-            f"$0 · {toks / 1000:.1f}K tokens" if toks < 10000 else f"$0 · {toks / 1000:.0f}K tokens"
-        )
-        detail = (
-            "one run per request"
-            if len(runs) == 1
-            else f"{runs[0]['passed']} at temperature 0.7 · {runs[1]['passed']} at 0"
-        )
-        name, model = names[key]
-        ranking.append(
-            {
-                "name": name,
-                "model": model,
-                "passed": passed,
-                "runs": n,
-                "avgSeconds": avg,
-                "cost": cost,
-                "detail": detail,
-            }
-        )
-    ranking.sort(key=lambda r: (-r["passed"] / r["runs"], r["name"]))
+    # One ranking per agent round, so every program counts one run of each request and all are
+    # out of 25 (owner, 2026-12-03). `t07`: the agents at the model's default 0.7, as they run
+    # out of the box; `t0`: the agents at 0. knaif always decodes at 0 (its plans must be
+    # predictable) and ran once, so its one run stands in both.
+    rankings = {}
+    for tab, idx, agent_detail in (
+        ("t07", 0, "at temperature 0.7, the model's default"),
+        ("t0", 1, "at temperature 0, set for this test"),
+    ):
+        ranking = []
+        for key, runs in ARMS:
+            arm, rnd = runs[min(idx, len(runs) - 1)]
+            got = [by[(arm, rnd, s["id"])] for s in scen]
+            # Mean wall clock over all 25 runs, failures included: every program is averaged over
+            # the same requests. A run that does nothing ends fast and a looping one runs to the
+            # limit, so the fastest and the slowest run are shown beside it.
+            walls = [r["wall_s"] for r in got]
+            # Every arm runs on the same local GPU: no API bill. What a run costs is tokens (time
+            # and GPU memory), so the ranking shows $0 with the mean prompt tokens per run.
+            toks = st.mean(r.get("prompt_tokens") or 0 for r in got)
+            cost = (
+                f"$0 · {toks / 1000:.1f}K tokens"
+                if toks < 10000
+                else f"$0 · {toks / 1000:.0f}K tokens"
+            )
+            name, model = names[key]
+            ranking.append(
+                {
+                    "name": name,
+                    "model": model,
+                    "passed": sum(r["result"] == "PASS" for r in got),
+                    "runs": len(scen),
+                    "avgSeconds": round(st.mean(walls), 1),
+                    "cost": cost,
+                    "detail": "always at temperature 0" if len(runs) == 1 else agent_detail,
+                    "fastestSeconds": round(min(walls), 1),
+                    "slowestSeconds": round(max(walls), 1),
+                }
+            )
+        ranking.sort(key=lambda r: (-r["passed"] / r["runs"], r["name"]))
+        rankings[tab] = ranking
 
     body = (
         "// The local-agents comparison, measured 2026-11-27.\n"
@@ -195,11 +199,16 @@ def main() -> None:
         "/** Per run of the 25 requests: knaif one per model, agents [temperature 0.7, 0]. */\n"
         f"export const totals: Record<ArmKey, RunTotal[]> = {json.dumps(totals, indent=2)};\n\n"
         "export interface Ranked {\n  name: string;\n  model: string;\n  passed: number;\n"
-        "  runs: number;\n  /** Mean wall clock per run, over every run counted. */\n"
+        "  runs: number;\n  /** Mean wall clock per run, over all 25, failures included. */\n"
         "  avgSeconds: number;\n  /** $0 (local GPU) and the mean prompt tokens per run. */\n"
-        "  cost: string;\n  detail: string;\n}\n\n"
-        "/** Every run counted: passed of all runs, best first. */\n"
-        f"export const ranking: Ranked[] = {json.dumps(ranking, indent=2, ensure_ascii=False)};\n"
+        "  cost: string;\n  detail: string;\n"
+        "  /** The fastest and the slowest of the 25 runs, failures included. */\n"
+        "  fastestSeconds: number;\n  slowestSeconds: number;\n}\n\n"
+        "/** One ranking per agent round, best first, every program over the same 25 requests:\n"
+        " *  `t07` the agents at temperature 0.7 (the default), `t0` at 0. knaif always decodes at\n"
+        " *  0 and ran once, so its run is in both. */\n"
+        'export const rankings: Record<"t07" | "t0", Ranked[]> = '
+        f"{json.dumps(rankings, indent=2, ensure_ascii=False)};\n"
     )
     OUT.write_text(body, encoding="utf-8")
     print(f"wrote {OUT.relative_to(REPO)}: {len(table)} rows")

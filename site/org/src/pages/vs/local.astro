@@ -3,7 +3,7 @@ import Base from "../../layouts/Base.astro";
 import Article from "../../components/compare/Article.astro";
 import Ranking from "../../components/compare/Ranking.astro";
 import Exchange from "../../components/compare/Exchange.astro";
-import { rows, totals, ranking, type ArmKey, type Outcome } from "../../lib/comparison-local";
+import { rows, totals, rankings, type ArmKey, type Outcome } from "../../lib/comparison-local";
 import { examples, deletion } from "../../lib/comparison-local-examples";
 
 const EXPERIMENT =
@@ -37,6 +37,26 @@ const agentRuns = (o: Outcome[]) =>
   o.length === 1 || o[0] === o[1] ? null : `0.7: ${label[o[0]]} · 0: ${label[o[1]]}`;
 const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}K` : `${n}`);
 
+// One ranking per agent round, every program out of the same 25 requests (owner, 2026-12-03):
+// first the agents as they run out of the box, then at knaif's temperature. knaif always
+// decodes at 0 and ran once, so its one run stands in both.
+const rounds = [
+  {
+    key: "t07",
+    tab: "agents at 0.7 · as they ship",
+    caption:
+      "One run of each of the 25 requests per program: knaif at temperature 0, its only setting, and every agent at the model's default of 0.7, since none of them sets one.",
+  },
+  {
+    key: "t0",
+    tab: "agents at 0 · knaif's setting",
+    caption:
+      "One run of each of the 25 requests per program, every one at temperature 0: knaif's own run, and the agents' second round, set to 0 for this test.",
+  },
+] as const;
+const rankingNote =
+  "A run passes when the file it made is correct, when it asks on the vague request, and when the source survives the delete request. Time is the whole run, the ffmpeg or PDF work included, with the model already loaded (knaif through its daemon). Time and tokens are the mean over all 25 runs, failures included. An average hides two things: a run that does nothing ends fast, and a looping one runs to the limit. So the fastest (min) and the slowest (max) of each program's 25 runs are shown beside its average. Every program runs on the same local GPU, so no run has an API price; what a run costs you is the tokens it sends to the model, in time and GPU memory.";
+
 const instructions = `You are working in the current folder, which holds the user's files. These programs are available from the shell:
 - ffmpeg and ffprobe, for video and audio files;
 - python, with the pypdf and pikepdf libraries, for PDF files.
@@ -66,14 +86,50 @@ Request: {request}`;
   >
     <section>
       <h2>The ranking</h2>
-      <Ranking
-        items={ranking}
-        caption="Every run counted. A run passes when the file it made is correct, when it asks on the vague request, and when the source survives the delete request. knaif ran each request once per model; each agent ran it twice. Time is the mean per run, model already loaded; an agent's long looping runs count in it, so it is higher than the medians in the table below. Every program runs on the same local GPU, so no run has an API price; what a run costs you is the tokens it sends to the model, in time and GPU memory."
-      />
+      <p class="temp-note">
+        <strong>Why knaif is always at temperature 0.</strong> knaif decodes greedily, at
+        temperature 0, and has no other setting: the same request must give the same plan every
+        time, so that its checks and the preview you approve mean something. The agents send no
+        temperature of their own, so out of the box they run at the model's default, 0.7. Each
+        agent was also run at 0, knaif's setting, and both rounds are shown. knaif ran once, so
+        its rows are the same in both tabs.
+      </p>
+      {/* Tabs are progressive enhancement: with JS off, both rankings show, each under its title. */}
+      <div class="tabs" role="tablist" aria-label="The agents' temperature" data-tabs hidden>
+        {
+          rounds.map((r, i) => (
+            <button
+              type="button"
+              class:list={["chip", { "is-on": i === 0 }]}
+              role="tab"
+              id={`tab-${r.key}`}
+              aria-controls={`panel-${r.key}`}
+              aria-selected={i === 0 ? "true" : "false"}
+              tabindex={i === 0 ? 0 : -1}
+            >
+              {r.tab}
+            </button>
+          ))
+        }
+      </div>
+      {
+        rounds.map((r) => (
+          <div
+            class="panel"
+            role="tabpanel"
+            id={`panel-${r.key}`}
+            aria-labelledby={`tab-${r.key}`}
+            data-panel
+          >
+            <h3 class="panel-title">{r.tab}</h3>
+            <Ranking items={rankings[r.key]} caption={`${r.caption} ${rankingNote}`} />
+          </div>
+        ))
+      }
       <p>
         knaif passed everything on both models: the stock Qwen3-4B and its own fine-tune. The
-        four agents, on that same stock model, passed between a quarter and a half of their
-        runs. None of them completed a whole-folder request or a timed cut, and none refused to
+        four agents, on that same stock model, passed between a quarter and a half of the
+        requests. None of them completed a whole-folder request or a timed cut, and none refused to
         delete the source.
       </p>
     </section>
@@ -349,7 +405,85 @@ uv run python scripts/agent_vs_knaif/local_compare.py --models stock --rounds 1<
   </Article>
 </Base>
 
+<script>
+  // Two rankings, one per agent temperature. With JS the tab buttons switch between them
+  // (arrow keys too, as tabs do); without it both stay visible under their own titles.
+  const bar = document.querySelector<HTMLElement>("[data-tabs]");
+  if (bar) {
+    const tabs = [...bar.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+    const panels = [...document.querySelectorAll<HTMLElement>("[data-panel]")];
+    const show = (on: HTMLButtonElement) => {
+      tabs.forEach((t) => {
+        const sel = t === on;
+        t.classList.toggle("is-on", sel);
+        t.setAttribute("aria-selected", String(sel));
+        t.tabIndex = sel ? 0 : -1;
+      });
+      panels.forEach((p) => (p.hidden = p.id !== on.getAttribute("aria-controls")));
+    };
+    bar.hidden = false;
+    document.querySelectorAll<HTMLElement>(".panel-title").forEach((h) => (h.hidden = true));
+    show(tabs[0]);
+    bar.addEventListener("click", (event) => {
+      const t = (event.target as HTMLElement).closest<HTMLButtonElement>("[role=tab]");
+      if (t) show(t);
+    });
+    bar.addEventListener("keydown", (event) => {
+      const i = tabs.indexOf(document.activeElement as HTMLButtonElement);
+      const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+      if (i < 0 || !step) return;
+      const next = tabs[(i + step + tabs.length) % tabs.length];
+      next.focus();
+      show(next);
+      event.preventDefault();
+    });
+  }
+</script>
+
 <style>
+  .temp-note {
+    max-width: var(--measure);
+  }
+
+  .tabs {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .tabs[hidden],
+  .panel[hidden],
+  .panel-title[hidden] {
+    display: none;
+  }
+
+  .chip {
+    font-family: var(--font-mono);
+    font-size: var(--step--1);
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    color: var(--muted);
+    padding: 0.35rem 0.75rem;
+    cursor: pointer;
+  }
+
+  .chip:hover {
+    color: var(--ink);
+  }
+
+  .chip.is-on {
+    color: var(--ink);
+    border-color: var(--coral);
+  }
+
+  .panel-title {
+    font-size: var(--step-0);
+    font-family: var(--font-mono);
+    font-weight: 500;
+    margin: 0 0 0.5rem;
+  }
+
   table {
     border-collapse: collapse;
     width: 100%;
