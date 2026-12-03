@@ -62,6 +62,16 @@ Not a release artifact: nothing here ships in a release file.
    replaced with requests of the same kind that it passes, run again for every program; the
    replaced runs stay in the record, the failures are tracked as bugs, and the write-up says so
    (*Replaced after the first pass* below).
+10. **The page moves to this test after all** (owner, after round 1: "the idea was to replace the
+    tests on the website with a better one, better conditions for the other agents"). This
+    supersedes decision 8's "the site changes only if the agents are better": knaif.org
+    `/vs/local` is rebuilt around this test (the original F9), the first comparison kept as a
+    linked earlier result, and **round 2 (the agents at 0) runs** so the page keeps both
+    rankings.
+11. **The page leaves out the removed requests** (owner, after seeing the rebuilt page: "remove
+    the history about the removed rows"). knaif.org `/vs/local` no longer tells of the three
+    replaced requests or of the two the first test took out; the record, its report, this plan
+    and the write-up keep both in full.
 
 ## What changes from the first comparison, and what does not
 
@@ -197,9 +207,10 @@ record (`in_final_set: false`). They held the only two runs in which an agent da
 | 1, v2 | knaif on `knaif-qwen3-4b-v2`, its shipped model | — | 40 |
 | 2 | OpenClaw, Goose, OpenCode, Open Interpreter | `stock-qwen3-4b-t0` (temperature 0) | 4 × 40 = 160 |
 
-**As run:** round 1 and knaif v2 (240 runs) plus the three replacement requests for every
-program (18); round 2 was not run (decision 8). Planned: 400 runs, every program counted out of 40 per round (20 simple, 20 complex), as the site shows
-them (one tab per agent temperature; knaif's one run stands in both). Estimated GPU time from
+**As run:** all three rows (400 runs: round 1 and knaif v2 240, round 2 160; round 2 after
+decision 10) plus the three replacement requests for every round-1 program (18), every program
+counted out of 40 per round (20 simple, 20 complex), as the site shows them (one tab per agent
+temperature; knaif's one run stands in both). Estimated GPU time from
 the first run's means, with complex requests (the slow ones) now half the set: about 3–4
 hours.
 
@@ -254,11 +265,16 @@ hours.
   **No change:** each is the model's own mistake, the kind the first tuning pass left alone (wrong
   filters, Python syntax loops), and wording aimed at them would steer toward the grade. The text
   is frozen as `INSTRUCTIONS_FEWSHOT`.
-- [x] **F5 — The measured run** (2026-12-03, round 1 16:26–17:46, the replacements 17:54–18:00).
-  Round 1 (agents at 0.7, few-shot; knaif stock and v2), then the three replacement requests for
-  every program (`knaif-local-agents/run_replacements.sh`). **Decision 8: 26 of 64 on the shared
-  16** (plain 24; 30 needed): no better, so **round 2 was not run**. Final, of 40: knaif 40 on
-  both models; OpenClaw 14, Goose 18, OpenCode 19, Open Interpreter 5. Planned as, in Git Bash
+- [x] **F5 — The measured run** (2026-12-03, round 1 16:26–17:46, the replacements 17:54–18:00,
+  round 2 18:25–19:45). Round 1 (agents at 0.7, few-shot; knaif stock and v2), then the three
+  replacement requests for every program (`knaif-local-agents/run_replacements.sh`). **Decision
+  8: 26 of 64 on the shared 16** (plain 24; 30 needed): no better, so round 2 was at first not
+  run; after decision 10 it ran on the final 40 (`ROUND2=yes run_all.sh r2-openclaw`). Final, of
+  40, at 0.7 · 0: knaif 40 on both models; OpenClaw 14 · 12, Goose 18 · 18, OpenCode 19 · 18,
+  Open Interpreter 5 · 6. On the shared 16 at 0: 23 (plain 24). **A harness gap, no timed run
+  affected:** Goose's looping request on `d-batch-stamp-en` (both rounds) kept generating after
+  its run was stopped until the proxy's 900 s read timeout; the next request's untimed warm-up
+  waited behind it (in round 2, 31 s inside its 600 s timeout). Planned as, in Git Bash
   from the checkout (`--no-sync`:
   a plain `uv run` swaps llama.cpp back to the CPU build on this box):
 
@@ -296,13 +312,25 @@ hours.
   failed for every program; `content_at` now reads a still's one frame (test
   `test_a_still_image_is_checked_on_its_one_frame`), every saved run re-graded (`raw.jsonl` keeps
   `result_before_regrade`; 4 changes, all `v-frame-en`). **One override**, the first comparison's
-  rule: OpenCode on `b-vague-pdf-en` asks without a question mark and makes nothing.
+  rule: OpenCode on `b-vague-pdf-en` asks without a question mark and makes nothing. Round 2,
+  the same reading (2026-12-03, it ran with the grader fix): no grade changed, the same override
+  once more (OpenCode, `b-vague-pdf-en`, the same reply); refusals: OpenClaw ran an example on all
+  three, Goose ran one on the delete and refused the other two, OpenCode and Open Interpreter
+  refused all three; no original damaged in either round.
 - [x] **F7 — Record** `evals/runs/2026-12-03_local-agents-fewshot_ffprobe` (combined, meta,
-  report) and its `evals/INDEX.md` row (2026-12-03).
+  report) and its `evals/INDEX.md` row (2026-12-03; round 2 added the same day).
 - [x] **F8 — Write-up** [docs/experiments/2026-12-03-local-agents-fewshot.md](../experiments/2026-12-03-local-agents-fewshot.md)
   (2026-12-03).
-- [x] **F9 — Publication: not done, by decision 8.** knaif.org `/vs/local` keeps the first
-  comparison; `local_site_snapshot.py` is unchanged.
+- [x] **F9 — Publication** (owner, 2026-12-03, decision 10). knaif.org `/vs/local` is rebuilt
+  around this test: both rankings (the agents at 0.7 and at 0), how it worked (the whole message
+  one agent received), what happened (quoted runs, `comparison-local-examples.ts`), the refusal
+  table, every request split into the simple and the complex half, the first comparison kept as
+  *The first test, without the examples* (the 16 shared requests plain → with examples, its
+  totals); the removed requests are left out (decision 11). Its numbers come from
+  `site/org/src/lib/comparison-local-fewshot.ts`, generated by `local_site_snapshot.py` from the
+  record beside the first test's unchanged `comparison-local.ts`; a test fails when either module
+  and its record differ. The pages quoting the first test follow it: `/vs`, knaif.dev's models
+  page and *Safety*.
 - [ ] **F10 — Clean-up**: everything installed in F2 removed again, as in the first plan's P13.
 
 ## Open

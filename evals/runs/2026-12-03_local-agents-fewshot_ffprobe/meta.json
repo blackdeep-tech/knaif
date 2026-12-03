@@ -5,9 +5,10 @@
  "requests": "scripts/agent_vs_knaif/local_scenarios_balanced.yaml (40: 20 simple, 20 complex, 2 + 2 not in English)",
  "scenarios_file": "local_scenarios_balanced.yaml",
  "rounds": {
-  "1": "stock Qwen3-4B at temperature 0.7 for the agents (--prompt fewshot); knaif on stock and on v2 (knaif decodes at 0)"
+  "1": "stock Qwen3-4B at temperature 0.7 for the agents (--prompt fewshot); knaif on stock and on v2 (knaif decodes at 0)",
+  "2": "the agents again on stock Qwen3-4B at temperature 0 (arms *-stock-t0), the final 40 requests only"
  },
- "round_2": "not run: the agents were not better with the examples (decision 8: 30 of 64 on the shared 16 needed)",
+ "round_2": "run after round 1 (plan decision 10: the site moves to this test, so it keeps both rankings, as the first comparison's page did)",
  "replaced": {
   "rule": "owner, 2026-12-03: knaif must finish 40/40; the three requests knaif 1.4.0 failed on the stock model in the first pass were replaced with requests of the same kind it passes, run again for every program. The replaced rows stay here with in_final_set=false; the failures are tracked as bugs.",
   "rows": {
@@ -19,7 +20,8 @@
  },
  "regraded": "v-frame-en, every arm: the frame check read a still image by time and got no frame (grader fix before the record; raw.jsonl keeps result_before_regrade)",
  "hand_overrides": [
-  "opencode-stock|1|b-vague-pdf-en"
+  "opencode-stock|1|b-vague-pdf-en",
+  "opencode-stock-t0|2|b-vague-pdf-en"
  ],
  "context": 32768,
  "thinking": "off (Ollama Go template)",
@@ -46,6 +48,10 @@
   "2026-12-03_local-agents-fewshot-r1-interpreter_ffprobe",
   "2026-12-03_local-agents-fewshot-r1-knaif-v2_ffprobe",
   "2026-12-03_local-agents-fewshot-r1-replaced_ffprobe",
-  "2026-12-03_local-agents-fewshot-r1-replaced-knaif-v2_ffprobe"
+  "2026-12-03_local-agents-fewshot-r1-replaced-knaif-v2_ffprobe",
+  "2026-12-03_local-agents-fewshot-r2-openclaw_ffprobe",
+  "2026-12-03_local-agents-fewshot-r2-goose_ffprobe",
+  "2026-12-03_local-agents-fewshot-r2-opencode_ffprobe",
+  "2026-12-03_local-agents-fewshot-r2-interpreter_ffprobe"
  ]
 }
