@@ -143,6 +143,9 @@ def _pdf_scripts():
     return [e for e in lf.renderings()["documents"].values() if "python" in e]
 
 
+@pytest.mark.skipif(
+    not SAMPLE_PDF.exists(), reason="needs generated fixtures (just eval-fixtures documents)"
+)
 @pytest.mark.parametrize("ex", _pdf_scripts(), ids=lambda e: e["request"][:40])
 def test_pdf_example_script_does_what_it_says(ex, tmp_path):
     from pypdf import PdfReader

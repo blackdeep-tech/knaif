@@ -109,13 +109,24 @@ def test_balanced_set_follows_the_owners_split(lc):
     tuning = {s["utterance"] for s in lc.load_scenarios(lc.HERE / "local_tuning.yaml")}
     assert not tuning & {s["utterance"] for s in scen}
     for s in scen:
+        named = [n for n in s.get("files") or [s["fixture"]] if n in s["utterance"]]
+        if s.get("behavior") != "clarify" and not s["fixture"].endswith("/"):
+            assert named, s["id"]
+
+
+@pytest.mark.skipif(
+    not all(
+        (REPO / "sandbox" / "fixtures" / p).exists()
+        for p in ("ffmpeg/clip.mp4", "documents/sample.pdf")
+    ),
+    reason="needs generated fixtures (just eval-fixtures ffmpeg, just eval-fixtures documents)",
+)
+def test_balanced_set_names_fixtures_that_exist(lc):
+    for s in lc.load_scenarios(lc.HERE / "local_scenarios_balanced.yaml"):
         fixture = REPO / "sandbox" / "fixtures" / s["skill"] / s["fixture"]
         assert fixture.exists(), s["id"]
         for name in s.get("files") or []:
             assert (fixture / name).is_file(), (s["id"], name)
-        named = [n for n in s.get("files") or [s["fixture"]] if n in s["utterance"]]
-        if s.get("behavior") != "clarify" and not s["fixture"].endswith("/"):
-            assert named, s["id"]
 
 
 def test_the_first_set_is_unchanged_by_the_second(lc):

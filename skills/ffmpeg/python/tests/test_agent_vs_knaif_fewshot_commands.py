@@ -13,10 +13,16 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[4]
 HERE = REPO / "scripts" / "agent_vs_knaif"
+
+pytestmark = pytest.mark.skipif(
+    not (REPO / "sandbox" / "fixtures" / "ffmpeg" / "clip.mp4").exists(),
+    reason="needs generated fixtures (just eval-fixtures ffmpeg)",
+)
 
 
 def _load(name: str):
