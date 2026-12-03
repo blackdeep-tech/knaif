@@ -698,3 +698,32 @@ def test_proxy_records_and_limits_turns(proxy, tmp_path):
     finally:
         px.shutdown()
         up.shutdown()
+
+
+# ── knaif.org/vs/local's snapshots (plan 2026-12-03-local-agents-fewshot) ─────────────────────
+
+
+def test_the_site_snapshots_match_their_records():
+    snap = _load("local_site_snapshot")
+    stale = "is stale: run `uv run --no-sync python scripts/agent_vs_knaif/local_site_snapshot.py`"
+    assert snap.OUT.read_text(encoding="utf-8") == snap.first_module(), f"{snap.OUT.name} {stale}"
+    assert (
+        snap.FEWSHOT_OUT.read_text(encoding="utf-8") == snap.fewshot_module()
+    ), f"{snap.FEWSHOT_OUT.name} {stale}"
+
+
+def test_the_site_few_shot_snapshot_counts_only_the_final_40():
+    data = _load("local_site_snapshot").fewshot_data()
+    assert data["n"] == 40
+    for tab in ("t07", "t0"):
+        assert {r["runs"] for r in data["rankings"][tab]} == {40}
+    assert [t["passed"] for t in data["totals"]["knaif"]] == [40]
+    assert [t["passed"] for t in data["totals"]["knaifV2"]] == [40]
+    for key, halves in data["halves"].items():
+        assert [h["simple"] + h["complex"] for h in halves] == [
+            t["passed"] for t in data["totals"][key]
+        ]
+    # The 16 requests both tests share, the agents at 0.7: plain prompt, then knaif's examples.
+    agents = ("openclaw", "goose", "opencode", "interpreter")
+    assert sum(data["shared"][a][0]["plain"] for a in agents) == 24
+    assert sum(data["shared"][a][0]["examples"] for a in agents) == 26
