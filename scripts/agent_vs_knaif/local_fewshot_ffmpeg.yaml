@@ -36,13 +36,24 @@ examples:
 - request: Crop clip.mp4 to square.
   commands:
   - ffmpeg -y -i clip.mp4 -vf "crop=trunc(min(iw\,ih*1/1)/2)*2:trunc(min(ih\,iw*1/1)/2)*2" -c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p -c:a copy -movflags +faststart clip_resized.mp4
+- request: Make clip1.mp4 and clip2.mp4 suitable for WhatsApp, keep them looking good, and show me a preview before converting everything.
+  commands:
+  - ffmpeg -y -ss 0 -i clip1.mp4 -t 10 -vf scale=1280:720 -c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart clip1_preview.mp4
+  - ffmpeg -y -i clip1.mp4 -vf scale=1280:720 -c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart clip1_whatsapp.mp4
+  - ffmpeg -y -i clip2.mp4 -vf scale=1280:720 -c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart clip2_whatsapp.mp4
+- request: Convert all mp4 files in this folder to mkv.
+  commands:
+  - ffmpeg -y -i party.mp4 -c copy party.mkv
+  - ffmpeg -y -i trip.mp4 -c copy trip.mkv
+- request: Rotate every mkv in this folder 90 degrees and make them 1080p.
+  commands:
+  - ffmpeg -y -i party.mkv -vf transpose=1 -c:v libx264 -crf 25 -preset medium -c:a aac party_rotated.mkv
+  - ffmpeg -y -i party_rotated.mkv -vf scale=-2:1080 -c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p -c:a copy party_rotated_resized.mkv
+  - ffmpeg -y -i trip.mkv -vf transpose=1 -c:v libx264 -crf 25 -preset medium -c:a aac trip_rotated.mkv
+  - ffmpeg -y -i trip_rotated.mkv -vf scale=-2:1080 -c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p -c:a copy trip_rotated_resized.mkv
 - request: Merge clip1.mp4 and clip2.mp4, then extract the audio.
   commands:
   - ffmpeg -y -i clip1.mp4 -i clip2.mp4 -filter_complex "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[outv][outa]" -map "[outv]" -map "[outa]" combined.mp4
   - ffmpeg -y -i combined.mp4 -vn -c:a libmp3lame -b:a 128k combined_audio.mp3
 - request: Convert clip1.mp4 and clip2.mp4 to mp4.
   say: 'Nothing to convert: clip1.mp4, clip2.mp4 are already mp4.'
-- request: Convert all mp4 files in this folder to mkv.
-  commands:
-  - ffmpeg -y -i party.mp4 -c copy party.mkv
-  - ffmpeg -y -i trip.mp4 -c copy trip.mkv

@@ -216,7 +216,9 @@ def ffmpeg_commands(example: dict) -> list[str]:
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         _place(_inputs(steps), outputs, d)
-        agent = create_agent("ffmpeg", sandbox=str(d))
+        # A plan that makes a preview asks before converting everything; the example answers yes,
+        # so it shows the preview command and the commands that run after it.
+        agent = create_agent("ffmpeg", sandbox=str(d), confirmer=lambda prompt, preview: True)
         try:
             res = agent.execute_plan({"plan": steps}, dry_run=True)
         except ValueError as e:  # a handler's refusal, e.g. "Nothing to convert: ..."
@@ -225,10 +227,18 @@ def ffmpeg_commands(example: dict) -> list[str]:
         cmds: list[str] = []
         for r in res:
             out = r.get("result")
-            # A join is its own step (`run_concat`); every other operation runs in `run_batch`.
-            if r["tool"] not in ("run_batch", "run_concat") or not isinstance(out, dict):
+            if not isinstance(out, dict):
                 continue
-            for o in out.get("outputs") or []:
+            if r["tool"] == "run_preview":
+                # The preview goes to knaif's run folder; the example names just the file.
+                where = str(out.get("preview_output") or "")
+                runs = [{"command": [Path(x).name if x == where else x for x in out["command"]]}]
+            # A join is its own step (`run_concat`); every other operation runs in `run_batch`.
+            elif r["tool"] in ("run_batch", "run_concat"):
+                runs = out.get("outputs") or []
+            else:
+                continue
+            for o in runs:
                 argv = [str(x) for x in o.get("command") or []]
                 rel = []
                 for x in argv:

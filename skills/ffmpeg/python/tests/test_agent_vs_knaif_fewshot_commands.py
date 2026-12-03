@@ -32,6 +32,33 @@ def _load(name: str):
         sys.path.remove(str(HERE))
 
 
+def test_a_plan_that_previews_then_asks_shows_the_preview_and_what_runs_after_yes():
+    # knaif makes a preview, then asks before converting everything; a dry run has no one to ask,
+    # so the example shows the preview command and the commands a "yes" runs.
+    lf = _load("local_fewshot")
+    example = {
+        "request": "Make clip1.mp4 and clip2.mp4 suitable for WhatsApp, and show me a preview first.",
+        "output": {
+            "plan": [
+                {
+                    "tool": "prepare_for_platform",
+                    "args": {
+                        "inputs": ["clip1.mp4", "clip2.mp4"],
+                        "platform": "whatsapp",
+                        "quality": "visually_good",
+                        "preview": True,
+                    },
+                }
+            ]
+        },
+    }
+    cmds = lf.ffmpeg_rendering(example)["commands"]
+    assert len(cmds) == 3, cmds
+    assert cmds[0].startswith("ffmpeg ") and cmds[0].endswith(" clip1_preview.mp4")
+    assert cmds[1].endswith(" clip1_whatsapp.mp4") and cmds[2].endswith(" clip2_whatsapp.mp4")
+    assert not any(":\\" in c or ":/" in c or c.count("/") for c in cmds), cmds
+
+
 def test_generated_ffmpeg_examples_match_a_fresh_dry_run():
     lf = _load("local_fewshot")
     committed = yaml.safe_load(lf.FFMPEG_FILE.read_text(encoding="utf-8"))["examples"]
