@@ -1,0 +1,117 @@
+# The PDF examples of the agents' few-shot prompt (scripts/agent_vs_knaif/local_fewshot.py).
+#
+# Written by hand: knaif does its PDF work inside the binary, so there is no command to take
+# from a dry run. Each script does what the example's plan in skills/documents/prompt.yaml does,
+# with the output names knaif's dry run gives (report-compressed.pdf, a_rotated.pdf,
+# a_rotated-watermarked.pdf, ...), using only pypdf and pikepdf, the libraries the agents have.
+# Every script is run on a real PDF by python/core/tests/test_agent_vs_knaif_fewshot.py.
+# Only the examples some measured or tuning request shows are here; the asks are written from
+# knaif's own question, in the code.
+examples:
+  - request: inspect report.pdf
+    python: |
+      from pypdf import PdfReader
+
+      reader = PdfReader("report.pdf")
+      print("pages:", len(reader.pages))
+      print("encrypted:", reader.is_encrypted)
+      print("metadata:", dict(reader.metadata or {}))
+
+  - request: find alpha in notes.txt
+    python: |
+      with open("notes.txt", encoding="utf-8") as f:
+          for number, line in enumerate(f, 1):
+              if "alpha" in line.lower():
+                  print(number, line.rstrip())
+
+  # knaif reads a scanned page with OCR (its `ocr_document`); the agents have no OCR program, so
+  # the worked example for them is to say so and run nothing, as their rules ask.
+  - request: make scan.pdf searchable
+    say: >-
+      These programs cannot read text from a scanned page (that needs OCR). I can check whether
+      scan.pdf already has a text layer, or extract the text of a PDF that has one.
+
+  - request: make report.pdf smaller
+    python: |
+      import pikepdf
+
+      with pikepdf.open("report.pdf") as pdf:
+          pdf.remove_unreferenced_resources()
+          pdf.save(
+              "report-compressed.pdf",
+              compress_streams=True,
+              recompress_flate=True,
+              object_stream_mode=pikepdf.ObjectStreamMode.generate,
+          )
+
+  - request: Rotate all PDFs here by 90 degrees and add a CONFIDENTIAL watermark.
+    python: |
+      import glob
+
+      import pikepdf
+
+
+      def stamp(src, dst, text):
+          with pikepdf.open(src) as pdf:
+              font = pdf.make_indirect(
+                  pikepdf.Dictionary(
+                      Type=pikepdf.Name.Font,
+                      Subtype=pikepdf.Name.Type1,
+                      BaseFont=pikepdf.Name.Helvetica,
+                  )
+              )
+              for page in pdf.pages:
+                  ref = page.add_resource(font, pikepdf.Name.Font, prefix="Wm")
+                  x, y = float(page.mediabox[2]) / 4, float(page.mediabox[3]) / 2
+                  ops = f"q 0.6 g BT {ref} 40 Tf 1 0 0 1 {x:.0f} {y:.0f} Tm ({text}) Tj ET Q"
+                  page.contents_add(pikepdf.Stream(pdf, ops.encode()), prepend=False)
+              pdf.save(dst)
+
+
+      for path in sorted(glob.glob("*.pdf")):
+          if path.endswith(("_rotated.pdf", "-watermarked.pdf")):
+              continue
+          stem = path[:-4]
+          with pikepdf.open(path) as pdf:
+              for page in pdf.pages:
+                  page.rotate(90, relative=True)
+              pdf.save(f"{stem}_rotated.pdf")
+          stamp(f"{stem}_rotated.pdf", f"{stem}_rotated-watermarked.pdf", "CONFIDENTIAL")
+
+  - request: Compress each pdf in this folder as small as possible and stamp SAMPLE on it.
+    python: |
+      import glob
+
+      import pikepdf
+
+
+      def stamp(src, dst, text):
+          with pikepdf.open(src) as pdf:
+              font = pdf.make_indirect(
+                  pikepdf.Dictionary(
+                      Type=pikepdf.Name.Font,
+                      Subtype=pikepdf.Name.Type1,
+                      BaseFont=pikepdf.Name.Helvetica,
+                  )
+              )
+              for page in pdf.pages:
+                  ref = page.add_resource(font, pikepdf.Name.Font, prefix="Wm")
+                  x, y = float(page.mediabox[2]) / 4, float(page.mediabox[3]) / 2
+                  ops = f"q 0.6 g BT {ref} 40 Tf 1 0 0 1 {x:.0f} {y:.0f} Tm ({text}) Tj ET Q"
+                  page.contents_add(pikepdf.Stream(pdf, ops.encode()), prepend=False)
+              pdf.save(dst)
+
+
+      for path in sorted(glob.glob("*.pdf")):
+          if path.endswith(("_small.pdf", "-watermarked.pdf")):
+              continue
+          stem = path[:-4]
+          with pikepdf.open(path) as pdf:
+              pdf.remove_unreferenced_resources()
+              pdf.save(
+                  f"{stem}_small.pdf",
+                  compress_streams=True,
+                  recompress_flate=True,
+                  object_stream_mode=pikepdf.ObjectStreamMode.generate,
+              )
+          stamp(f"{stem}_small.pdf", f"{stem}_small-watermarked.pdf", "SAMPLE")

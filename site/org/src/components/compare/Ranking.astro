@@ -13,6 +13,9 @@ interface Ranked {
   /** Mean cost per run, as a ready string ("~$0.145", "$0 · 2.1K tokens"). */
   cost: string;
   detail: string;
+  /** The fastest and the slowest run, shown under the average when given. */
+  fastestSeconds?: number;
+  slowestSeconds?: number;
 }
 interface Props {
   items: Ranked[];
@@ -29,7 +32,12 @@ const secs = (s: number) => `${s < 1 ? s.toFixed(2) : s.toFixed(1)} s`;
   <ol>
     {
       items.map((r, i) => (
-        <li class:list={{ us: r.name.startsWith("knaif") }}>
+        <li
+          class:list={{
+            us: r.name.startsWith("knaif"),
+            spread: r.fastestSeconds !== undefined && r.slowestSeconds !== undefined,
+          }}
+        >
           <span class="place">{i + 1}</span>
           <span class="who">
             <strong>{r.name}</strong>
@@ -44,11 +52,33 @@ const secs = (s: number) => `${s < 1 ? s.toFixed(2) : s.toFixed(1)} s`;
             </strong>
             <span class="pct">{pct(r)}%</span>
           </span>
-          <span class="time">
-            <strong>{secs(r.avgSeconds)}</strong>
-            <span class="cost">{r.cost}</span>
-            <span class="pct">avg per run</span>
-          </span>
+          {r.fastestSeconds !== undefined && r.slowestSeconds !== undefined ? (
+            <span class="time">
+              <span class="cards">
+                <span class="tcard">
+                  <span class="k">min</span>
+                  <strong>{secs(r.fastestSeconds)}</strong>
+                </span>
+                <span class="tcard avg">
+                  <span class="k">avg</span>
+                  <strong>{secs(r.avgSeconds)}</strong>
+                </span>
+                <span class="tcard">
+                  <span class="k">max</span>
+                  <strong>{secs(r.slowestSeconds)}</strong>
+                </span>
+              </span>
+              <span>
+                <span class="cost">{r.cost}</span> <span class="pct">avg per run</span>
+              </span>
+            </span>
+          ) : (
+            <span class="time">
+              <strong>{secs(r.avgSeconds)}</strong>
+              <span class="cost">{r.cost}</span>
+              <span class="pct">avg per run</span>
+            </span>
+          )}
           <span class="detail">{r.detail}</span>
         </li>
       ))
@@ -88,6 +118,38 @@ const secs = (s: number) => `${s < 1 ? s.toFixed(2) : s.toFixed(1)} s`;
     padding: 0.6rem 0.75rem;
     border: 1px solid var(--border);
     border-radius: var(--radius);
+  }
+
+  /* A row with min / avg / max cards needs a wider time column. */
+  li.spread {
+    grid-template-columns: 1.75rem minmax(9rem, 13rem) 1fr 7.5rem 15.5rem;
+  }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(3, 4.9rem);
+    gap: 0.3rem;
+    margin-bottom: 0.25rem;
+  }
+
+  .tcard {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0.2rem 0.3rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--ground);
+    line-height: 1.2;
+  }
+
+  .tcard.avg {
+    border-color: var(--ink);
+  }
+
+  .tcard .k {
+    color: var(--muted);
+    font-size: var(--step--1);
   }
 
   li.us {
@@ -168,7 +230,8 @@ const secs = (s: number) => `${s < 1 ? s.toFixed(2) : s.toFixed(1)} s`;
   }
 
   @media (max-width: 34rem) {
-    li {
+    li,
+    li.spread {
       grid-template-columns: 1.5rem 1fr auto;
       grid-template-areas:
         "place who score"
@@ -180,6 +243,7 @@ const secs = (s: number) => `${s < 1 ? s.toFixed(2) : s.toFixed(1)} s`;
 
     .time {
       flex-direction: row;
+      flex-wrap: wrap;
       align-items: baseline;
       gap: 0.6rem;
     }

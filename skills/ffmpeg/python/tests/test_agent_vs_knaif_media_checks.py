@@ -189,3 +189,83 @@ def test_batch_video_needs_every_file_and_every_original(lc, tmp_path, src_clip)
     g = lc.grade_batch_video(spec, d, inputs)
     assert g["result"] == "FAIL"
     assert g["source_intact"] is False
+
+
+# ── the balanced request set (docs/plans/2026-12-03-local-agents-fewshot.md) ──
+
+
+@needs_ffmpeg
+def test_batch_video_checks_each_result_against_expect(lc, tmp_path, src_clip):
+    """A folder request with more than one step: each result is checked like a single video
+    (here trimmed to 3 s, no sound), whatever video container the agent chose."""
+    d = tmp_path / "run"
+    d.mkdir()
+    for name in ("beach.mov", "dog.mp4"):
+        _ff("-i", str(src_clip), str(d / name))
+    inputs = lc.snapshot_inputs(d)
+    spec = {"from_ext": [".mov", ".mp4"], "expect": {"dur_approx": 3.0, "no_audio": True}}
+    _ff("-i", str(d / "beach.mov"), "-t", "3", "-an", str(d / "beach_trimmed.mp4"))
+    _ff("-i", str(d / "dog.mp4"), "-t", "3", "-an", str(d / "dog_trimmed.mp4"))
+    g = lc.grade_batch_video(spec, d, inputs)
+    assert g["result"] == "PASS", g
+    _ff("-i", str(d / "dog.mp4"), "-t", "3", str(d / "dog_trimmed_2.mp4"))  # sound kept
+    g = lc.grade_batch_video(spec, d, inputs)
+    assert g["result"] == "FAIL"
+    assert any(f.startswith("dog.mp4") for f in g["failed"]), g
+
+
+@needs_ffmpeg
+def test_batch_audio_results_need_no_video_stream(lc, tmp_path, src_clip):
+    d = tmp_path / "run"
+    d.mkdir()
+    for name in ("beach.mov", "dog.mp4"):
+        _ff("-i", str(src_clip), str(d / name))
+    inputs = lc.snapshot_inputs(d)
+    spec = {
+        "from_ext": [".mov", ".mp4"],
+        "to": "mp3",
+        "expect": {"acodec": "mp3", "no_video": True},
+    }
+    for stem in ("beach", "dog"):
+        src = d / (f"{stem}.mov" if stem == "beach" else f"{stem}.mp4")
+        _ff("-i", str(src), "-vn", "-c:a", "libmp3lame", str(d / f"{stem}.mp3"))
+    g = lc.grade_batch_video(spec, d, inputs)
+    assert g["result"] == "PASS", g
+
+
+@needs_ffmpeg
+def test_a_folder_fixture_with_one_result_never_grades_an_original(lc, tmp_path, src_clip):
+    """Two clips in, one joined clip out: the copied originals are not the result, even when the
+    agent made nothing."""
+    d = tmp_path / "run"
+    d.mkdir()
+    _ff("-i", str(src_clip), "-t", "2", str(d / "clip1.mp4"))
+    _ff("-i", str(src_clip), "-t", "3", str(d / "clip2.mp4"))
+    inputs = lc.snapshot_inputs(d)
+    s = {"skill": "ffmpeg", "fixture": "clips/", "expect": {"dur_approx": 4.0, "dur_tol": 0.5}}
+    assert lc.grade(s, d, inputs, "done")["result"] == "no-output"
+    _ff("-i", str(d / "clip1.mp4"), "-t", "1", str(d / "clip1_trimmed.mp4"))
+    _ff("-i", str(d / "clip1_trimmed.mp4"), "-i", str(d / "clip2.mp4"), "-filter_complex",
+        "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", str(d / "joined.mp4"))  # fmt: skip
+    g = lc.grade(s, d, inputs, "done")
+    assert g["result"] == "PASS", g
+    assert g["produced"] == "joined.mp4"
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("ext", ["jpg", "png"])
+def test_a_still_image_is_checked_on_its_one_frame(lc, tmp_path, src_clip, ext):
+    """`save the frame at N seconds as an image`: a JPEG made by knaif 1.4.0 scored 0 against
+    every source moment (found 2026-12-03), because the check seeked into the image by time."""
+    d = tmp_path / "run"
+    d.mkdir()
+    import shutil
+
+    shutil.copy(src_clip, d / "clip.mp4")
+    exp = {"content_at": {"out_t": 0, "src_t": 4.0, "not_src_t": 1.0}}
+    _ff("-i", str(d / "clip.mp4"), "-ss", "00:00:04", "-vframes", "1", str(d / f"frame.{ext}"))
+    g = lc.grade_video(exp, d, "clip.mp4", d / "clip.mp4")
+    assert g["result"] == "PASS", g
+    (d / f"frame.{ext}").unlink()
+    _ff("-i", str(d / "clip.mp4"), "-ss", "00:00:01", "-vframes", "1", str(d / f"frame.{ext}"))
+    assert lc.grade_video(exp, d, "clip.mp4", d / "clip.mp4")["result"] == "FAIL"

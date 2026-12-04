@@ -61,6 +61,8 @@ class LocalAdapter:
     version_argv: Callable[[Path], list[str]]
     build: Callable[[RunCtx], tuple[list[str], dict[str, str]]]
     parse: Callable[[str, str], dict]
+    #: The message goes to the agent on stdin, byte for byte, not on its command line.
+    stdin_message: bool = False
 
 
 def home_env(home: Path) -> dict[str, str]:
@@ -96,9 +98,14 @@ def _empty(error: str | None = None) -> dict:
     }
 
 
+def _write_message(ctx: RunCtx) -> None:
+    """The message as it was built: bytes, so Windows text mode adds no carriage returns."""
+    ctx.message_file.write_bytes(ctx.message.encode("utf-8"))
+
+
 # ── OpenClaw ─────────────────────────────────────────────────────────────────
 def _openclaw_build(ctx: RunCtx) -> tuple[list[str], dict[str, str]]:
-    ctx.message_file.write_text(ctx.message, encoding="utf-8")
+    _write_message(ctx)
     env = home_env(ctx.home)
     env["OPENCLAW_STATE_DIR"] = str(ctx.home / ".openclaw")
     provider = {
@@ -153,7 +160,7 @@ def _openclaw_parse(stdout: str, stderr: str) -> dict:
 
 # ── Goose ────────────────────────────────────────────────────────────────────
 def _goose_build(ctx: RunCtx) -> tuple[list[str], dict[str, str]]:
-    ctx.message_file.write_text(ctx.message, encoding="utf-8")
+    _write_message(ctx)
     env = home_env(ctx.home)
     env.update(
         {
@@ -246,7 +253,8 @@ def _opencode_build(ctx: RunCtx) -> tuple[list[str], dict[str, str]]:
         "--auto",
         "--dir",
         str(ctx.workdir),
-        ctx.message,
+        # The message goes on stdin (`stdin_message`): as an argument, opencode.exe kept the outer
+        # quotes and the backslash escapes of a message holding quotes.
     ]
     return argv, env
 
@@ -377,6 +385,7 @@ ADAPTERS: dict[str, LocalAdapter] = {
         ],
         _opencode_build,
         _opencode_parse,
+        stdin_message=True,
     ),
     "interpreter": LocalAdapter(
         "interpreter",

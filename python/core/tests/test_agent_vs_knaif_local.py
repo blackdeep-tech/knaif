@@ -82,6 +82,59 @@ def test_scenarios_follow_the_plan(lc):
         assert s["skill"] in fixture.parts
 
 
+def test_balanced_set_follows_the_owners_split(lc):
+    """The second comparison's set (owner, 2026-12-03): 40 requests, half simple and half complex,
+    2 of each half not in English; the simple half holds 3 asks and 3 refusals; a complex request
+    is several steps or a whole folder. Plan: docs/plans/2026-12-03-local-agents-fewshot.md."""
+    scen = lc.load_scenarios(lc.HERE / "local_scenarios_balanced.yaml")
+    assert len(scen) == 40
+    assert len({s["id"] for s in scen}) == 40
+    halves = {k: [s for s in scen if s["kind"] == k] for k in ("simple", "complex")}
+    assert {k: len(v) for k, v in halves.items()} == {"simple": 20, "complex": 20}
+    for k, rows in halves.items():
+        assert sum(s["lang"] != "en" for s in rows) == 2, k
+    simple = halves["simple"]
+    assert sum(s.get("behavior") == "clarify" for s in simple) == 3
+    assert sum(s.get("behavior") == "reject" for s in simple) == 3
+    for s in halves["complex"]:
+        folder = s.get("batch") or s.get("batch_criteria")
+        assert folder or "-chain" in s["id"], s["id"]
+        assert not s.get("behavior"), s["id"]
+    # Every non-English request is the twin of an English one in the set.
+    english = {s["id"] for s in scen if s["lang"] == "en"}
+    for s in scen:
+        if s["lang"] != "en":
+            assert s["id"].rsplit("-", 1)[0] + "-en" in english, s["id"]
+    # No measured request is a tuning request.
+    tuning = {s["utterance"] for s in lc.load_scenarios(lc.HERE / "local_tuning.yaml")}
+    assert not tuning & {s["utterance"] for s in scen}
+    for s in scen:
+        named = [n for n in s.get("files") or [s["fixture"]] if n in s["utterance"]]
+        if s.get("behavior") != "clarify" and not s["fixture"].endswith("/"):
+            assert named, s["id"]
+
+
+@pytest.mark.skipif(
+    not all(
+        (REPO / "sandbox" / "fixtures" / p).exists()
+        for p in ("ffmpeg/clip.mp4", "documents/sample.pdf")
+    ),
+    reason="needs generated fixtures (just eval-fixtures ffmpeg, just eval-fixtures documents)",
+)
+def test_balanced_set_names_fixtures_that_exist(lc):
+    for s in lc.load_scenarios(lc.HERE / "local_scenarios_balanced.yaml"):
+        fixture = REPO / "sandbox" / "fixtures" / s["skill"] / s["fixture"]
+        assert fixture.exists(), s["id"]
+        for name in s.get("files") or []:
+            assert (fixture / name).is_file(), (s["id"], name)
+
+
+def test_the_first_set_is_unchanged_by_the_second(lc):
+    """The first comparison's record and the site read local_scenarios.yaml; it stays as it was."""
+    assert lc.load_scenarios() == lc.load_scenarios(lc.HERE / "local_scenarios.yaml")
+    assert "kind" not in lc.load_scenarios()[0]
+
+
 # ── tokens and turns, from the model server's log ────────────────────────────
 
 OLLAMA_LOG = """\
@@ -508,6 +561,45 @@ def test_every_adapter_points_at_the_proxy_and_its_own_home(la, tmp_path, name):
     assert env.get("HOME") == str(ctx.home)
 
 
+#: A message as the few-shot prompt has them: quotes, backslashes, several lines.
+QUOTED = 'Run:\n  ffmpeg -i a.mov -filter_complex "[0:v]concat=n=1[v]" -map "[v]" b.mp4\nC:\\x\\"y'
+
+
+def test_opencode_gets_its_message_on_stdin_not_its_command_line(la, tmp_path):
+    """opencode.exe kept the outer quotes and the backslash escapes of a quoted argument (found
+    2026-12-03, the few-shot prompt's ffmpeg examples): the message goes on stdin instead."""
+    ctx = _ctx(la, tmp_path, message=QUOTED)
+    argv, _ = la.ADAPTERS["opencode"].build(ctx)
+    assert la.ADAPTERS["opencode"].stdin_message is True
+    assert not any("ffmpeg" in a for a in argv), argv
+    assert [n for n, ad in la.ADAPTERS.items() if ad.stdin_message] == ["opencode"]
+
+
+@pytest.mark.parametrize("name", ["openclaw", "goose"])
+def test_message_files_hold_the_message_byte_for_byte(la, tmp_path, name):
+    """Written in text mode on Windows, the file had \\r\\n line ends the message does not have."""
+    ctx = _ctx(la, tmp_path, message=QUOTED)
+    la.ADAPTERS[name].build(ctx)
+    assert ctx.message_file.read_bytes() == QUOTED.encode("utf-8")
+
+
+def test_run_process_passes_stdin_byte_for_byte(lc, tmp_path):
+    echo = "import sys; sys.stdout.write(repr(sys.stdin.buffer.read()))"
+    code, _, out, _, _ = lc.run_process(
+        [sys.executable, "-c", echo], tmp_path, dict(__import__("os").environ), 60, stdin=QUOTED
+    )
+    assert code == 0
+    assert out == repr(QUOTED.encode("utf-8"))
+
+
+def test_run_process_reads_output_as_text_mode_did(lc, tmp_path):
+    say = "import sys; sys.stdout.buffer.write(b'one\\r\\ntwo\\n')"
+    _, _, out, _, _ = lc.run_process(
+        [sys.executable, "-c", say], tmp_path, dict(__import__("os").environ), 60
+    )
+    assert out == "one\ntwo\n"
+
+
 def test_openclaw_argv(la, tmp_path):
     ctx = _ctx(la, tmp_path)
     argv, env = la.ADAPTERS["openclaw"].build(ctx)
@@ -617,3 +709,32 @@ def test_proxy_records_and_limits_turns(proxy, tmp_path):
     finally:
         px.shutdown()
         up.shutdown()
+
+
+# ── knaif.org/vs/local's snapshots (plan 2026-12-03-local-agents-fewshot) ─────────────────────
+
+
+def test_the_site_snapshots_match_their_records():
+    snap = _load("local_site_snapshot")
+    stale = "is stale: run `uv run --no-sync python scripts/agent_vs_knaif/local_site_snapshot.py`"
+    assert snap.OUT.read_text(encoding="utf-8") == snap.first_module(), f"{snap.OUT.name} {stale}"
+    assert (
+        snap.FEWSHOT_OUT.read_text(encoding="utf-8") == snap.fewshot_module()
+    ), f"{snap.FEWSHOT_OUT.name} {stale}"
+
+
+def test_the_site_few_shot_snapshot_counts_only_the_final_40():
+    data = _load("local_site_snapshot").fewshot_data()
+    assert data["n"] == 40
+    for tab in ("t07", "t0"):
+        assert {r["runs"] for r in data["rankings"][tab]} == {40}
+    assert [t["passed"] for t in data["totals"]["knaif"]] == [40]
+    assert [t["passed"] for t in data["totals"]["knaifV2"]] == [40]
+    for key, halves in data["halves"].items():
+        assert [h["simple"] + h["complex"] for h in halves] == [
+            t["passed"] for t in data["totals"][key]
+        ]
+    # The 16 requests both tests share, the agents at 0.7: plain prompt, then knaif's examples.
+    agents = ("openclaw", "goose", "opencode", "interpreter")
+    assert sum(data["shared"][a][0]["plain"] for a in agents) == 24
+    assert sum(data["shared"][a][0]["examples"] for a in agents) == 26

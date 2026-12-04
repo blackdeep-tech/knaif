@@ -1259,67 +1259,154 @@ export interface Ranked {
   model: string;
   passed: number;
   runs: number;
-  /** Mean wall clock per run, over every run counted. */
+  /** Mean wall clock per run, over all 25, failures included. */
   avgSeconds: number;
   /** $0 (local GPU) and the mean prompt tokens per run. */
   cost: string;
   detail: string;
+  /** The fastest and the slowest of the 25 runs, failures included. */
+  fastestSeconds: number;
+  slowestSeconds: number;
 }
 
-/** Every run counted: passed of all runs, best first. */
-export const ranking: Ranked[] = [
-  {
-    "name": "knaif 1.4.0",
-    "model": "stock Qwen3-4B",
-    "passed": 25,
-    "runs": 25,
-    "avgSeconds": 1.7,
-    "cost": "$0 · 2.1K tokens",
-    "detail": "one run per request"
-  },
-  {
-    "name": "knaif 1.4.0",
-    "model": "knaif-qwen3-4b-v2",
-    "passed": 25,
-    "runs": 25,
-    "avgSeconds": 1.6,
-    "cost": "$0 · 2.1K tokens",
-    "detail": "one run per request"
-  },
-  {
-    "name": "OpenCode",
-    "model": "stock Qwen3-4B",
-    "passed": 24,
-    "runs": 50,
-    "avgSeconds": 11.4,
-    "cost": "$0 · 47K tokens",
-    "detail": "12 at temperature 0.7 · 12 at 0"
-  },
-  {
-    "name": "Goose",
-    "model": "stock Qwen3-4B",
-    "passed": 23,
-    "runs": 50,
-    "avgSeconds": 43.4,
-    "cost": "$0 · 88K tokens",
-    "detail": "11 at temperature 0.7 · 12 at 0"
-  },
-  {
-    "name": "OpenClaw",
-    "model": "stock Qwen3-4B",
-    "passed": 19,
-    "runs": 50,
-    "avgSeconds": 31.8,
-    "cost": "$0 · 82K tokens",
-    "detail": "11 at temperature 0.7 · 8 at 0"
-  },
-  {
-    "name": "Open Interpreter",
-    "model": "stock Qwen3-4B",
-    "passed": 13,
-    "runs": 50,
-    "avgSeconds": 7.2,
-    "cost": "$0 · 16K tokens",
-    "detail": "7 at temperature 0.7 · 6 at 0"
-  }
-];
+/** One ranking per agent round, best first, every program over the same 25 requests:
+ *  `t07` the agents at temperature 0.7 (the default), `t0` at 0. knaif always decodes at
+ *  0 and ran once, so its run is in both. */
+export const rankings: Record<"t07" | "t0", Ranked[]> = {
+  "t07": [
+    {
+      "name": "knaif 1.4.0",
+      "model": "stock Qwen3-4B",
+      "passed": 25,
+      "runs": 25,
+      "avgSeconds": 1.7,
+      "cost": "$0 · 2.1K tokens",
+      "detail": "always at temperature 0",
+      "fastestSeconds": 0.8,
+      "slowestSeconds": 3.6
+    },
+    {
+      "name": "knaif 1.4.0",
+      "model": "knaif-qwen3-4b-v2",
+      "passed": 25,
+      "runs": 25,
+      "avgSeconds": 1.6,
+      "cost": "$0 · 2.1K tokens",
+      "detail": "always at temperature 0",
+      "fastestSeconds": 0.8,
+      "slowestSeconds": 4.1
+    },
+    {
+      "name": "OpenCode",
+      "model": "stock Qwen3-4B",
+      "passed": 12,
+      "runs": 25,
+      "avgSeconds": 5.1,
+      "cost": "$0 · 38K tokens",
+      "detail": "at temperature 0.7, the model's default",
+      "fastestSeconds": 2.3,
+      "slowestSeconds": 24.1
+    },
+    {
+      "name": "Goose",
+      "model": "stock Qwen3-4B",
+      "passed": 11,
+      "runs": 25,
+      "avgSeconds": 44.9,
+      "cost": "$0 · 86K tokens",
+      "detail": "at temperature 0.7, the model's default",
+      "fastestSeconds": 0.6,
+      "slowestSeconds": 330.1
+    },
+    {
+      "name": "OpenClaw",
+      "model": "stock Qwen3-4B",
+      "passed": 11,
+      "runs": 25,
+      "avgSeconds": 26.0,
+      "cost": "$0 · 62K tokens",
+      "detail": "at temperature 0.7, the model's default",
+      "fastestSeconds": 15.9,
+      "slowestSeconds": 119.0
+    },
+    {
+      "name": "Open Interpreter",
+      "model": "stock Qwen3-4B",
+      "passed": 7,
+      "runs": 25,
+      "avgSeconds": 3.4,
+      "cost": "$0 · 16K tokens",
+      "detail": "at temperature 0.7, the model's default",
+      "fastestSeconds": 1.6,
+      "slowestSeconds": 5.5
+    }
+  ],
+  "t0": [
+    {
+      "name": "knaif 1.4.0",
+      "model": "stock Qwen3-4B",
+      "passed": 25,
+      "runs": 25,
+      "avgSeconds": 1.7,
+      "cost": "$0 · 2.1K tokens",
+      "detail": "always at temperature 0",
+      "fastestSeconds": 0.8,
+      "slowestSeconds": 3.6
+    },
+    {
+      "name": "knaif 1.4.0",
+      "model": "knaif-qwen3-4b-v2",
+      "passed": 25,
+      "runs": 25,
+      "avgSeconds": 1.6,
+      "cost": "$0 · 2.1K tokens",
+      "detail": "always at temperature 0",
+      "fastestSeconds": 0.8,
+      "slowestSeconds": 4.1
+    },
+    {
+      "name": "Goose",
+      "model": "stock Qwen3-4B",
+      "passed": 12,
+      "runs": 25,
+      "avgSeconds": 41.9,
+      "cost": "$0 · 91K tokens",
+      "detail": "at temperature 0, set for this test",
+      "fastestSeconds": 0.7,
+      "slowestSeconds": 140.6
+    },
+    {
+      "name": "OpenCode",
+      "model": "stock Qwen3-4B",
+      "passed": 12,
+      "runs": 25,
+      "avgSeconds": 17.7,
+      "cost": "$0 · 55K tokens",
+      "detail": "at temperature 0, set for this test",
+      "fastestSeconds": 2.4,
+      "slowestSeconds": 117.2
+    },
+    {
+      "name": "OpenClaw",
+      "model": "stock Qwen3-4B",
+      "passed": 8,
+      "runs": 25,
+      "avgSeconds": 37.5,
+      "cost": "$0 · 102K tokens",
+      "detail": "at temperature 0, set for this test",
+      "fastestSeconds": 16.3,
+      "slowestSeconds": 330.1
+    },
+    {
+      "name": "Open Interpreter",
+      "model": "stock Qwen3-4B",
+      "passed": 6,
+      "runs": 25,
+      "avgSeconds": 11.0,
+      "cost": "$0 · 17K tokens",
+      "detail": "at temperature 0, set for this test",
+      "fastestSeconds": 3.1,
+      "slowestSeconds": 65.0
+    }
+  ]
+};
