@@ -58,7 +58,8 @@ case "$STAGE" in
     ;;
   linux)
     case "$PWD" in /mnt/*) echo "run the linux stage from the WSL checkout" >&2; exit 2 ;; esac
-    PKG=/mnt/c/Work/Knaif/knaif/dist/knaif-1.2.1-linux-x64.tar.gz
+    # Was a fixed machine path; now taken from a variable so the record names no machine (owner, 2026-12-07).
+    PKG="${R121_LINUX_PKG:?path to dist/knaif-1.2.1-linux-x64.tar.gz in the Windows checkout}"
     (cd "$(dirname "$PKG")" && sha256sum "$(basename "$PKG")") | tee "$R/linux_artifact.sha256"
     rm -rf "$ART" && mkdir -p "$ART" && tar -xzf "$PKG" -C "$ART" || failed "untar"
     CUDA="$HOME/r121/backends-cuda"
